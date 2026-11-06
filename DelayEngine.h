@@ -1,5 +1,5 @@
 // =============================================================================
-//  Eight Echo (Studio Wiga) - moteur DSP
+//  Eight Echo (NINE HANDS | DSP) - moteur DSP
 //  Tout le traitement est dans ce fichier : lignes de retard, couleurs par mode,
 //  reverse, shimmer, reverb (+RV), glitch (GLT), warp, twist, looper.
 //  Le signal sec ne passe JAMAIS par ici (chemin direct sans latence).
