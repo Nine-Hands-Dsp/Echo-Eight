@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "NineHandsUserPresets.h"
 #include "BinaryData.h"
 #include "WigaWindowSize.h"
 
@@ -969,45 +970,47 @@ PopupMenu EightEchoEditor::buildContextMenu (int learnTarget)
 
     addHeader (m, menuLnf.f, icoPedal, kMenuAccent, "Eight Echo", "Digital delay  v" + String (JucePlugin_VersionString));
     // presets : usine (chargees dans la memoire en cours), memoires de la pedale = presets utilisateur
-    PopupMenu presets, load, save;
+    PopupMenu presets;
     for (int i = 0; i < proc.getNumPrograms(); ++i)
-        presets.addItem (100 + i, String (i + 1) + ". " + proc.getProgramName (i), true, proc.getCurrentProgram() == i && proc.getCurrentName() == proc.getProgramName (i));
-    for (int i = 0; i < EightEchoProcessor::kNumSlots; ++i)
-    {
-        load.addItem (600 + i, "Memory " + String (i + 1) + " : " + proc.getSlotName (i), true, proc.getCurrentSlot() == i);
-        save.addItem (700 + i, "Memory " + String (i + 1) + "  (overwrite " + proc.getSlotName (i) + ")");
-    }
+        NineHandsMenu::addItem (presets, 100 + i, String (i + 1) + ". " + proc.getProgramName (i), icoDot, true, proc.getCurrentProgram() == i && proc.getCurrentName() == proc.getProgramName (i));
     m.addSubMenu ("Factory presets", presets);
-    m.addSubMenu ("Load user preset", load);
-    m.addSubMenu ("Save user preset", save);
+    NineHandsUserPresets::addMenus (m, JucePlugin_Name, 500, 550, -1);      // presets utilisateur User 1-9 (fichier commun)
     m.addSeparator();
 
-    PopupMenu stereo, div;
+    PopupMenu settings, div;
+    settings.addSectionHeader ("Sync");
+    const int divOrder[] = { 0, 1, 2, 5, 4, 3, 6 };                       // valeurs du parametre « division » dans l'ordre du menu
+    const char* divNames[] = { "1/1", "1/2", "1/4", "1/4 triplet", "1/8 dotted", "1/8", "1/8 triplet" };
+    for (int k = 0; k < 7; ++k) div.addItem (300 + divOrder[k], divNames[k], true, (int) val ("division") == divOrder[k]);
+    settings.addSubMenu ("Tap division", div);
+    settings.addItem (602, "Sync delay to host tempo", true, val ("sync") > 0.5f);
+    settings.addSeparator();
+    settings.addSectionHeader ("Stereo mode");
     const char* st[] = { "Independent (default)", "Wide stereo", "Panning (ping-pong)" };
-    for (int i = 0; i < 3; ++i) stereo.addItem (200 + i, st[i], true, (int) val ("stereo") == i);
-    auto& dn = EightEchoProcessor::tapDivisionNames();
-    for (int i = 0; i < dn.size(); ++i) div.addItem (300 + i, dn[i], true, (int) val ("division") == i);
-    m.addSubMenu ("Stereo mode", stereo);
-    m.addSubMenu ("Tap division", div);
-    m.addItem (601, "Carryover (trails when bypassed)", true, val ("carryover") > 0.5f);
-    m.addItem (602, "Sync delay to host tempo", true, val ("sync") > 0.5f);
+    for (int i = 0; i < 3; ++i) settings.addItem (200 + i, st[i], true, (int) val ("stereo") == i);
+    settings.addSeparator();
+    settings.addSectionHeader ("Expression parameter");
+    settings.addItem (401, "E.level", true, val ("expLevel") > 0.5f);
+    settings.addItem (402, "Feedback", true, val ("expFeedback") > 0.5f);
+    settings.addItem (403, "Time", true, val ("expTime") > 0.5f);
+    settings.addSeparator();
+    settings.addItem (601, "Carryover (trails when bypassed)", true, val ("carryover") > 0.5f);
+    m.addSubMenu ("Settings", settings);
     m.addSeparator();
 
-    PopupMenu midi, exp;
+    PopupMenu midi;
     midi.addSectionHeader ("MIDI Learn");
-    for (int i = 0; i < EightEchoProcessor::kNumLearn; ++i)
-        midi.addItem (800 + i, "Learn: " + ctlName (i) + "  (" + ccText (i) + ")", true, lt == i);
+    for (int i : { 0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 8 })
+    {
+        const auto n = ctlName (i);
+        NineHandsMenu::addItem (midi, 800 + i, "Learn: " + n.substring (0, 1) + n.substring (1).toLowerCase() + " (" + ccText (i) + ")",
+                                i == 8 ? icoSwitch : icoMidi, true, lt == i);
+    }
     midi.addSeparator();
     midi.addItem (898, "Cancel MIDI learn", lt >= 0);
     midi.addItem (897, "Clear all MIDI assignments");
     midi.addSeparator();
     NineHandsWindow::addMidiFootswitchMode (midi, proc.midiFsLatching.load());
-    exp.addItem (401, "Expression > E.LEVEL", true, val ("expLevel") > 0.5f);
-    exp.addItem (402, "Expression > FEEDBACK", true, val ("expFeedback") > 0.5f);
-    exp.addItem (403, "Expression > TIME", true, val ("expTime") > 0.5f);
-    midi.addSubMenu ("Expression pedal (EXP parameter)", exp);
-    midi.addSeparator();
-    NineHandsWindow::addProgramChangeInfo (midi);
     m.addSubMenu ("MIDI", midi);
     m.addSeparator();
 
@@ -1042,8 +1045,8 @@ void EightEchoEditor::showMenu (int learnTarget)
         else if (r == 401) toggle ("expLevel");
         else if (r == 402) toggle ("expFeedback");
         else if (r == 403) toggle ("expTime");
-        else if (r >= 600 && r < 600 + EightEchoProcessor::kNumSlots) pr.loadSlot (r - 600);
-        else if (r >= 700 && r < 700 + EightEchoProcessor::kNumSlots) ed.pedal.saveToSlot (r - 700);
+        else if (r > 500 && r < 510) NineHandsUserPresets::load (pr, JucePlugin_Name, r - 500);
+        else if (r > 550 && r < 560) NineHandsUserPresets::save (pr, JucePlugin_Name, r - 550, { "on", "footswitch", "tap" });
         else if (r == 601) toggle ("carryover");
         else if (r == 602) toggle ("sync");
         else if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) pr.midiFsLatching = r == NineHandsWindow::idLatch;

@@ -204,7 +204,7 @@ void EightEchoProcessor::handleMidi (juce::MidiBuffer& midi)
     for (const auto meta : midi)
     {
         const auto msg = meta.getMessage();
-        if (msg.isProgramChange()) { pendingProgram.store (msg.getProgramChangeNumber()); continue; }
+        if (msg.isProgramChange()) continue;        // Program Change ignore (menu final)
         if (! msg.isController()) continue;
         const int cc = msg.getControllerNumber(), v = msg.getControllerValue();
 
