@@ -646,6 +646,7 @@ void EightEchoProcessor::setStateInformation (const void* data, int sizeInBytes)
                 const int h = juce::roundToInt (uiScale.load() * 493.0f);
                 for (int i = 0; i < 3; ++i) if (uiScale.load() > 0.0f && std::abs (h - hs[i]) <= 2) idx = i;
                 uiSizeIdx = juce::jlimit (-1, 2, (int) vt.getProperty ("uiSize", idx));
+                uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
             }
             midiFsLatching = (bool) vt.getProperty ("midiFsLatching", false);
             glowLevel = juce::jlimit (0.25f, 1.0f, (float) (double) vt.getProperty ("glow", 1.0));   // absente : taille par defaut choisie
