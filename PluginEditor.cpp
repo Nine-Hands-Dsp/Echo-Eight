@@ -548,16 +548,19 @@ void PedalView::timerCallback()
     if (flashSlot >= 0 && anim - flashStart > 1.2f) flashSlot = -1;
 
     // quel reglage vient de bouger (souris, molette, automation, MIDI, tap, footswitch) : la ligne d'etat le montre
+    //   (plus de 2 réglages qui bougent dans la même image = rappel d'une mémoire / preset : pas de ligne d'état d'un réglage)
+    int nhChanged = 0, nhLast = -1;
     for (int i = 0; i < kNumWatch; ++i)
     {
         const float v = proc.apvts.getRawParameterValue (kWatch[i])->load();
         if (std::abs (v - lastVals[(size_t) i]) > 1.0e-4f)
         {
             lastVals[(size_t) i] = v;
-            if (i == 7 || i == 8) { if (v > 0.5f) { lastChanged = i; showStatus(); } }   // appui seulement
-            else { lastChanged = i; showStatus(); }
+            if (i == 7 || i == 8) { if (v > 0.5f) { ++nhChanged; nhLast = i; } }   // appui seulement
+            else { ++nhChanged; nhLast = i; }
         }
     }
+    if (nhLast >= 0 && nhChanged <= 2) { lastChanged = nhLast; showStatus(); }
     if (const int ls = proc.looperState.load(); ls != lastLooper)
     {
         lastLooper = ls;
