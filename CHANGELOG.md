@@ -1,5 +1,8 @@
 # EightEcho - historique des modifications
 
+## 2.2.3 (20 déc. 2026)
+- Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.
+
 ## 2.2.2 (6 déc. 2026)
 - Rappel d'une mémoire / d'un preset : pas de ligne d'état d'un réglage (plus de 2 réglages qui bougent dans la même image).
 
