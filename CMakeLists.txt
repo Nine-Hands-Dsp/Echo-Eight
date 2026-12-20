@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(EightEcho VERSION 2.2.2)
+project(EightEcho VERSION 2.2.3)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,7 +23,7 @@ if(APPLE)
 endif()
 
 juce_add_plugin(EightEcho
-    COMPANY_NAME "NINE HANDS | DSP"
+    COMPANY_NAME "Nine Hands DSP"
     PRODUCT_NAME "Eight Echo"
     PLUGIN_MANUFACTURER_CODE Wiga
     PLUGIN_CODE Wg8e
