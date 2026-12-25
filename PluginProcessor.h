@@ -4,6 +4,7 @@
 #include <array>
 #include "DelayEngine.h"
 #include "NineHandsPresets.h"
+#include "NineHandsSize.h"
 
 // =============================================================================
 //  Eight Echo (NINE HANDS | DSP) - processeur
@@ -63,7 +64,7 @@ public:
 
     // Echelle de la fenetre (memorisee avec le projet)
     std::atomic<float> glowLevel { 1.0f };  // intensite des halos (menu Glow : 25 / 50 / 75 / 100 %)
-    std::atomic<int>   uiSizeIdx { -1 };    // taille choisie au menu de cette instance (0..2), -1 = taille par defaut choisie
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     std::atomic<bool>  midiFsLatching { false };
     std::atomic<int>   pendingProgram { -1 };   // Program Change recu (thread audio), applique par le timer   // footswitch MIDI : true = latching (chaque 127 / 0 = un appui), false = tenu tant que CC >= 64
 

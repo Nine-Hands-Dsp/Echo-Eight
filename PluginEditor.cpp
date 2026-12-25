@@ -826,9 +826,8 @@ EightEchoEditor::EightEchoEditor (EightEchoProcessor& p) : AudioProcessorEditor 
     setConstrainer (&constrainer);
     hostLock.setLimits (defW, defaultH, roundToInt ((float) maxH * layout::frameW / layout::frameH), maxH);
     setOpaque (true);                      // anti-gel : l'hote ne redessine jamais ce qui est derriere la fenetre
-    // taille : celle du projet pour cette instance si elle existe, sinon celle choisie dans « Default size (new windows) »
-    const int h = sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes));
-    setScaledHeight (h);
+    // taille de la fenetre : celle choisie pour elle (enregistree avec le projet), sinon la taille par defaut
+    sizeKeeper.open (*this, WigaWindowSize::file (JucePlugin_Name), proc.ownSize, { { 60, sizeHeight (0) }, { 75, sizeHeight (1) }, { 100, sizeHeight (2) } }, maxH, [this] (int h) { setScaledHeight (h); });
     rebuildCaches();
 }
 
@@ -887,7 +886,7 @@ void EightEchoEditor::tick()
     const double now = Time::getMillisecondCounterHiRes();
     if (getPeer() != lastPeer || now - lastRendererCheckMs > 1000.0) { lastRendererCheckMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
-    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setScaledHeight (h); });
+    sizeKeeper.tick();
     if (now - lastGlowReadMs > 3000.0)       // Glow intensity : commun a toutes les fenetres (jamais dans paint)
     {
         lastGlowReadMs = now;
@@ -1027,9 +1026,7 @@ PopupMenu EightEchoEditor::buildContextMenu (int learnTarget)
     m.addSubMenu ("MIDI", midi);
     m.addSeparator();
 
-    const char* names[numSizes] = { "60 %", "75 %", "100 %" };
-    const int heights[numSizes] = { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    m.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
+    m.addSubMenu ("Plugin Size", sizeKeeper.menu());
     m.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (roundToInt (proc.glowLevel.load() * 100.0f)));
     return m;
 }
@@ -1048,9 +1045,7 @@ void EightEchoEditor::showMenu (int learnTarget)
             if (auto* par = pr.apvts.getParameter (id)) { par->beginChangeGesture(); par->setValueNotifyingHost (par->convertTo0to1 (v)); par->endChangeGesture(); }
         };
         auto toggle = [&pr, &set] (const char* id) { set (id, pr.apvts.getRawParameterValue (id)->load() > 0.5f ? 0.0f : 1.0f); };
-        int inst = pr.uiSizeIdx.load();
-        const int sz = NineHandsWindow::handleSize (r, JucePlugin_Name, numSizes, inst);
-        if (sz >= 0) { pr.uiSizeIdx = inst; ed.setScaledHeight (sizeHeight (sz)); return; }
+        if (ed.sizeKeeper.handle (r)) return;
         if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name)) { pr.glowLevel.store ((float) pc / 100.0f); ed.pedal.repaint(); ed.pedal.say ("GLOW  " + String (pc) + " %"); return; }
         if (r >= 100 && r < 200) pr.setCurrentProgram (r - 100);
         else if (r >= 200 && r < 300) set ("stereo", (float) (r - 200));

@@ -662,7 +662,7 @@ void EightEchoProcessor::getStateInformation (juce::MemoryBlock& destData)
     juce::ValueTree sl ("SLOTS");
     for (auto& t : slots) sl.appendChild (t.createCopy(), nullptr);
     state.appendChild (sl, nullptr);
-    if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
+    if (auto xml = state.createXml()) { ownSize.save (*xml); copyXmlToBinary (*xml, destData); }
 }
 
 void EightEchoProcessor::setStateInformation (const void* data, int sizeInBytes)
@@ -670,6 +670,7 @@ void EightEchoProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
         {
+            ownSize.load (*xml);
             auto vt = juce::ValueTree::fromXml (*xml);
             midiFsLatching = (bool) vt.getProperty ("midiFsLatching", false);
             glowLevel = juce::jlimit (0.25f, 1.0f, (float) (double) vt.getProperty ("glow", 1.0));   // absente : taille par defaut choisie
