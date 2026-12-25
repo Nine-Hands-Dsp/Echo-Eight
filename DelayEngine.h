@@ -25,7 +25,7 @@ inline const char* modeName (int m)
     return n[std::clamp (m, 0, kNumModes - 1)];
 }
 
-// Plages officielles du TIME (ms), sortie normale. Long = x2.
+// Plages du TIME (ms), sortie normale. Long = x2.
 inline void modeRangeMs (int m, float& lo, float& hi)
 {
     switch (m)
@@ -92,8 +92,8 @@ inline float softClip (float x, float knee = 0.8f)
 inline float tapeSat (float x, float drive)
 {
     // saturation asymetrique legere facon bande
-    float y = std::tanh (drive * (x + 0.08f * x * x)) / std::tanh (drive);
-    return y;
+    // pente 1 a bas niveau (la boucle de repetitions garde le reglage FEEDBACK), compression douce au-dessus
+    return std::tanh (drive * (x + 0.08f * x * x)) / drive;
 }
 
 struct Rng
@@ -141,18 +141,21 @@ struct DelayLine
 // Pitch shifter granulaire (2 tetes, fenetres triangulaires) pour le SHIM (+1 octave)
 struct PitchShifter
 {
-    DelayLine line; float phase = 0, grain = 2048, ratio = 2.0f;
-    void init (float fs) { grain = 0.045f * fs; line.init ((int) (grain * 2 + 16)); phase = 0; }
-    void clear() { line.clear(); phase = 0; }
+    // 2 tetes en quinconce, fenetres sin^2 (somme constante) : raccords plus doux que des fenetres triangulaires
+    DelayLine line; float phase = 0, grain = 2048, baseGrain = 2048, ratio = 2.0f; Rng rng;
+    void init (float fs, uint32_t seed = 0x2545F491u) { baseGrain = 0.045f * fs; grain = baseGrain; line.init ((int) (baseGrain * 2.6f + 16)); phase = 0; rng.s = seed; }
+    void clear() { line.clear(); phase = 0; grain = baseGrain; }
     float process (float x)
     {
         line.push (x);
         float rate = (1.0f - ratio) / grain;         // negatif pour monter
-        phase += rate; if (phase < 0) phase += 1.0f; if (phase >= 1) phase -= 1.0f;
+        phase += rate;
+        if (phase < 0) phase += 1.0f;
+        if (phase >= 1) phase -= 1.0f;
         float p2 = phase + 0.5f; if (p2 >= 1) p2 -= 1.0f;
         float d1 = 1.0f + phase * grain, d2 = 1.0f + p2 * grain;
-        float w1 = 1.0f - std::abs (2.0f * phase - 1.0f), w2 = 1.0f - std::abs (2.0f * p2 - 1.0f);
-        return line.read (d1) * w1 + line.read (d2) * w2;
+        float w1 = std::sin (kPi * phase), w2 = std::sin (kPi * p2);
+        return line.read (d1) * w1 * w1 + line.read (d2) * w2 * w2;
     }
 };
 
@@ -163,12 +166,18 @@ struct FDNReverb
     static constexpr int N = 8;
     std::array<DelayLine, N> d; std::array<float, N> len {}, g {}; std::array<OnePoleLP, N> damp;
     std::array<DelayLine, 4> ap; std::array<float, 4> apLen {};
+    std::array<float, N> modPh {}, modInc {};
     float fs = 48000, rt = 2.0f;
     void init (float sr)
     {
         fs = sr;
         const float ms[N] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.3f, 59.9f, 67.1f, 73.3f };
-        for (int i = 0; i < N; ++i) { len[(size_t) i] = ms[i] * 0.001f * fs; d[(size_t) i].init ((int) (len[(size_t) i] + 8)); damp[(size_t) i].set (6000.0f, fs); }
+        for (int i = 0; i < N; ++i)
+        {
+            len[(size_t) i] = ms[i] * 0.001f * fs; d[(size_t) i].init ((int) (len[(size_t) i] + 0.002f * fs + 16));
+            damp[(size_t) i].set (i % 2 ? 5200.0f : 6400.0f, fs);
+            modInc[(size_t) i] = (0.31f + 0.137f * (float) i) / fs; modPh[(size_t) i] = 0.123f * (float) i;
+        }
         const float apms[4] = { 4.7f, 3.6f, 12.7f, 9.3f };
         for (int i = 0; i < 4; ++i) { apLen[(size_t) i] = apms[i] * 0.001f * fs; ap[(size_t) i].init ((int) (apLen[(size_t) i] + 8)); }
         setRT (2.0f);
@@ -190,7 +199,13 @@ struct FDNReverb
         }
         std::array<float, N> o {};
         float sum = 0;
-        for (int i = 0; i < N; ++i) { o[(size_t) i] = damp[(size_t) i].process (d[(size_t) i].read (len[(size_t) i]) * g[(size_t) i]); sum += o[(size_t) i]; }
+        const float depth = 0.0009f * fs;   // +-0,9 ms : les modes propres de la piece ne sonnent plus en "tube"
+        for (int i = 0; i < N; ++i)
+        {
+            float& ph = modPh[(size_t) i]; ph += modInc[(size_t) i]; if (ph >= 1.0f) ph -= 1.0f;
+            const float m = (i & 1) ? depth * (0.5f + 0.5f * std::sin (2.0f * kPi * ph)) : 0.0f;
+            o[(size_t) i] = damp[(size_t) i].process (d[(size_t) i].read (len[(size_t) i] + m) * g[(size_t) i]); sum += o[(size_t) i];
+        }
         float hh = sum * (2.0f / N);
         for (int i = 0; i < N; ++i) d[(size_t) i].push (o[(size_t) i] - hh + x * 0.5f);
         outL = (o[0] + o[2] + o[4] + o[6]) * 0.5f;
@@ -302,7 +317,8 @@ public:
         for (int c = 0; c < 2; ++c)
         {
             line[c].init (maxSamples);
-            shifter[c].init (fs);
+            revFb[c].init ((int) (fs * 10.3f) + 64);
+            shifter[c].init (fs, c ? 0x9E3779B9u : 0x2545F491u);
             glitchBuf[c].assign ((size_t) (fs * 0.85f), 0.0f);
             for (auto& a : diff[c]) a.init ((int) (0.012f * fs));
         }
@@ -320,7 +336,7 @@ public:
     {
         for (int c = 0; c < 2; ++c)
         {
-            line[c].clear(); shifter[c].clear();
+            line[c].clear(); revFb[c].clear(); shifter[c].clear();
             for (auto& b : loopF[c]) b.reset();
             for (auto& b : wetF[c]) b.reset();
             hpLoop[c].reset(); headBump[c].reset();
@@ -355,6 +371,7 @@ public:
     void process (const float* inL, const float* inR, float* outL, float* outR, int n, const EngineParams& p)
     {
         if (p.mode != lastMode) onModeChange (p.mode);
+        if (! smInit) { lvlSm = p.level; fbSm = p.feedback; smInit = true; }
 
         for (int i = 0; i < n; ++i)
         {
@@ -381,6 +398,10 @@ public:
             if (p.effectOn) cleared = false;
             modeFade = std::min (1.0f, modeFade + 1.0f / (0.03f * fs));
 
+            // reglages lisses a l'echantillon (automation, pedale d'expression, MIDI) : pas de "zip"
+            lvlSm += (p.level - lvlSm) * knobCoef;
+            fbSm  += (p.feedback - fbSm) * knobCoef;
+
             // ------------- twist / warp enveloppes -------------
             updateTwist (p.twist);
             const float warpTarget = (p.mode == WARP && p.holdFx && p.effectOn) ? 1.0f : 0.0f;
@@ -393,13 +414,13 @@ public:
             updateDelayTaps (tgt, p.mode);
 
             // ------------- feedback effectif -------------
-            float fb = feedbackGain (p.feedback);
+            float fb = feedbackGain (fbSm);
             if (p.mode == ANALOG || p.mode == WARM) fb *= 1.07f;   // compense la perte des filtres : l'oscillation reste possible
             if (p.mode == SHIM) fb *= 1.22f;
             if (p.mode == GLT) fb = 0.25f;                       // en GLT le knob = profondeur
             fb = fb + (0.97f - fb) * warpAmt;                    // WARP : feedback monte (nappe), sans emballement
             fb = fb + (1.10f - fb) * twistFb;                    // TWIST : auto-oscillation
-            float lvl = levelGain (p.level) * (1.0f + 0.12f * warpAmt); // WARP : legere montee (~+1 dB)
+            float lvl = levelGain (lvlSm) * modeGain * (1.0f + 0.12f * warpAmt); // WARP : legere montee (~+1 dB)
             if (p.mode == REVERSE && p.level > 0.985f) lvl = 1.0f;       // manuel : effet seul, meme niveau que l'entree
 
             // ------------- entree du delay selon le mode stereo -------------
@@ -410,12 +431,30 @@ public:
             // lectures
             float yL = readTap (0, p.mode), yR = readTap (1, p.mode);
 
-            // coloration dans la boucle
-            float fL = loopProcess (0, yL, p.mode);
-            float fR = loopProcess (1, yR, p.mode);
+            if (p.mode == REVERSE)
+            {
+                // REVERSE : chaque repetition rejoue la phrase a l'envers (la ligne principale ne garde que l'entree ;
+                // les repetitions passent par une 2e ligne, a l'endroit, de la longueur du TIME)
+                const float S = std::max (64.0f, curDelay);
+                const float rpL = loopProcess (0, revFb[0].read (S), p.mode), rpR = loopProcess (1, revFb[1].read (S), p.mode);
+                float oL, oR;
+                switch (p.stereo)
+                {
+                    case STEREO_PANNING: oL = 0.5f * (yL + yR) + fb * rpR; oR = fb * rpL; break;
+                    case STEREO_WIDE:    oL = yL + fb * (0.72f * rpR + 0.28f * rpL); oR = 0.3f * yR + fb * (0.72f * rpL + 0.28f * rpR); break;
+                    default:             oL = yL + fb * rpL; oR = yR + fb * rpR; break;
+                }
+                revFb[0].push (softClip (oL, 0.85f)); revFb[1].push (softClip (oR, 0.85f));
+                line[0].push (xL); line[1].push (xR);
+                yL = oL; yR = oR;
+            }
 
-            float wL, wR;
-            switch (p.stereo)
+            // coloration dans la boucle
+            float fL = p.mode == REVERSE ? yL : loopProcess (0, yL, p.mode);
+            float fR = p.mode == REVERSE ? yR : loopProcess (1, yR, p.mode);
+
+            float wL = 0, wR = 0;
+            if (p.mode != REVERSE) switch (p.stereo)
             {
                 case STEREO_PANNING:
                     wL = mono + fb * fR;  wR = fb * fL;  break;
@@ -426,9 +465,12 @@ public:
                 default:
                     wL = xL + fb * fL;  wR = xR + fb * fR;  break;
             }
-            const float knee = (p.mode == ANALOG || p.mode == TAPE) ? 0.55f : 0.85f;
-            line[0].push (softClip (wL, knee));
-            line[1].push (softClip (wR, knee));
+            if (p.mode != REVERSE)
+            {
+                const float knee = (p.mode == ANALOG || p.mode == TAPE) ? 0.55f : 0.85f;
+                line[0].push (softClip (wL, knee));
+                line[1].push (softClip (wR, knee));
+            }
 
             // ------------- sortie humide par mode -------------
             wetL = wetOutput (0, yL, fL, p);
@@ -532,6 +574,8 @@ private:
     // temps
     float curDelay = 0, targetDelay = 0, tapA = 0, tapB = 0, xf = 1.0f;
     float lfoPhase = 0, flutPhase = 0, analogPhase = 0;
+    float lvlSm = 0.5f, fbSm = 0.4f, knobCoef = 0.001f, modeGain = 1.0f; bool smInit = false;
+    DelayLine revFb[2];
 
     // twist / warp
     bool twistHeld = false; float twistT = 0, twistMul = 1.0f, twistFb = 0, twistRot = 0, twistRamp = 0, rotPhase = 0;
@@ -551,6 +595,17 @@ private:
         modeFade = 0.0f;
         resetAll();
         gateCoef = 1.0f - std::exp (-1.0f / (0.006f * fs));
+        knobCoef = 1.0f - std::exp (-1.0f / (0.025f * fs));
+        // E.LEVEL a 3 h = meme niveau que le son direct dans tous les modes (mesure sur une note de guitare)
+        switch (m)
+        {
+            case ANALOG: modeGain = 1.216f; break;
+            case TAPE:   modeGain = 1.12f;  break;
+            case WARM:   modeGain = 1.047f; break;
+            case PLUSRV: modeGain = 1.10f;  break;
+            case SHIM:   modeGain = 1.180f; break;
+            default:     modeGain = 1.0f;   break;
+        }
         warpAtk = 1.0f - std::exp (-1.0f / (0.7f * fs));
         warpRel = 1.0f - std::exp (-1.0f / (0.9f * fs));
         for (int c = 0; c < 2; ++c)
@@ -558,28 +613,30 @@ private:
             hpLoop[c].set (m == ANALOG ? 90.0f : m == WARM ? 110.0f : 40.0f, fs);
             switch (m)
             {
-                case ANALOG:   loopF[c][0].lowpass (3400.0f, 0.62f, fs); loopF[c][1].lowpass (4200.0f, 0.55f, fs); break;
-                // TAPE : percussif et pas "use" (tests Delay Dude / Bonedo) -> perte d'aigus moderee
+                // ANALOG : "mild" -> 1re repetition seulement adoucie, puis chaque passage s'assombrit (BBD)
+                case ANALOG:   loopF[c][0].lowpass (4300.0f, 0.60f, fs); loopF[c][1].lowpass (6500.0f, 0.55f, fs); break;
+                // TAPE : percussif et pas "use" -> perte d'aigus moderee
                 case TAPE:     loopF[c][0].lowpass (6200.0f, 0.70f, fs); loopF[c][1].lowpass (10000.0f, 0.5f, fs); headBump[c].peak (110.0f, 0.9f, 1.5f, fs); break;
                 // WARM : un STANDARD "moins brillant", rond et moderne
                 case WARM:     loopF[c][0].lowpass (4300.0f, 0.60f, fs); loopF[c][1].lowpass (7000.0f, 0.5f, fs); break;
-                case PLUSRV:   loopF[c][0].lowpass (8000.0f, 0.60f, fs); loopF[c][1].lowpass (14000.0f, 0.5f, fs); break;
+                case PLUSRV:   loopF[c][0].lowpass (10000.0f, 0.55f, fs); loopF[c][1].lowpass (17000.0f, 0.5f, fs); break;
                 case SHIM:     loopF[c][0].lowpass (7000.0f, 0.60f, fs); loopF[c][1].highpass (180.0f, 0.6f, fs); break;
-                case WARP:     loopF[c][0].lowpass (7500.0f, 0.60f, fs); loopF[c][1].lowpass (12000.0f, 0.5f, fs); break;
-                case MOD:      loopF[c][0].lowpass (9500.0f, 0.60f, fs); loopF[c][1].lowpass (15000.0f, 0.5f, fs); break;
-                default:       loopF[c][0].lowpass (11000.0f, 0.60f, fs); loopF[c][1].lowpass (16000.0f, 0.5f, fs); break;
+                case WARP:     loopF[c][0].lowpass (9000.0f, 0.55f, fs); loopF[c][1].lowpass (15000.0f, 0.5f, fs); break;
+                case MOD:      loopF[c][0].lowpass (12000.0f, 0.55f, fs); loopF[c][1].lowpass (18000.0f, 0.5f, fs); break;
+                // STANDARD / REVERSE / GLT : numerique clair, les repetitions gardent leurs aigus
+                default:       loopF[c][0].lowpass (14500.0f, 0.52f, fs); loopF[c][1].lowpass (19500.0f, 0.5f, fs); break;
             }
             // pre-filtre de sortie (anti-repliement facon BBD pour l'analog)
             // filtre de "couleur" applique des la 1re repetition (avant, WARM/MOD... sortaient brillantes au 1er echo)
-            float tone = 13000.0f, hp = 25.0f;
+            float tone = 16000.0f, hp = 25.0f;
             switch (m)
             {
-                case ANALOG: tone = 5200.0f; hp = 60.0f; break;
+                case ANALOG: tone = 7000.0f; hp = 55.0f; break;
                 case TAPE:   tone = 7500.0f; hp = 45.0f; break;
                 case WARM:   tone = 4800.0f; hp = 70.0f; break;
-                case PLUSRV: tone = 9500.0f; break;
-                case MOD:    tone = 10500.0f; break;
-                case WARP:   tone = 8500.0f; break;
+                case PLUSRV: tone = 11500.0f; break;
+                case MOD:    tone = 13000.0f; break;
+                case WARP:   tone = 10000.0f; break;
                 case SHIM:   tone = 9000.0f; break;
                 default: break;
             }
@@ -598,7 +655,7 @@ private:
         if (held)
         {
             twistT += dt;
-            float m = std::pow (2.0f, -twistT / 1.1f);         // ~2,7 octaves de montee en ~4 s (mesure video officielle)
+            float m = std::pow (2.0f, -twistT / 1.1f);         // ~2,7 octaves de montee en ~4 s
             twistMul = std::max (0.08f, m);
             twistFb += (1.0f - twistFb) * (dt / 0.35f);
             twistRot += (1.0f - twistRot) * (dt / 0.6f);
@@ -651,7 +708,7 @@ private:
         {
             case MOD:
             {
-                // LFO 1,5 Hz, ~1 ms (~+-15 cents), voies L/R en opposition de phase (mesure + test Leon Todd)
+                // LFO 1,5 Hz, ~1 ms (~+-15 cents), voies L/R en opposition de phase
                 float ph = lfoPhase + (c == 1 ? 0.5f : 0.0f);
                 return (1.0f + std::sin (2 * kPi * ph)) * 0.0010f * fs;
             }
@@ -728,7 +785,7 @@ private:
             case SHIM:
             {
                 float s = shifter[c].process (v);
-                v = 0.72f * v + 0.70f * s;   // octave discrete (Bonedo) qui s'empile a chaque repetition
+                v = 0.72f * v + 0.70f * s;   // octave discrete qui s'empile a chaque repetition
                 // diffusion douce : evite le cote "cassant"
                 for (int k = 0; k < 2; ++k)
                 {
@@ -746,7 +803,7 @@ private:
     float wetOutput (int c, float y, float f, const EngineParams& p)
     {
         float w = (p.mode == SHIM) ? f : y;
-        if (p.mode == ANALOG || p.mode == TAPE) w = 0.35f * y + 0.65f * f; // la 1re repetition est deja coloree
+        if (p.mode == ANALOG || p.mode == TAPE) w = 0.45f * y + 0.55f * f; // la 1re repetition est deja coloree
         w = wetF[c][0].process (w);
         w = wetF[c][1].process (w);
         return w;
@@ -784,7 +841,7 @@ private:
         if (gPos >= (float) gLen)
         {
             gPos = 0; ++gRepeat;
-            // la meme sequence courte boucle tant que le pied est maintenu (Bonedo) ;
+            // la meme sequence courte boucle tant que le pied est maintenu ;
             // sa longueur suit TIME / le tempo
         }
         const float g = glitchGain;

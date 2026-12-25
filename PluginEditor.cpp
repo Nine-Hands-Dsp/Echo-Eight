@@ -569,11 +569,10 @@ void PedalView::timerCallback()
     if (pressed != NONE || dragKnob >= 0) showStatus();
     if (lastChanged == 9 && (proc.looperState.load() == 1 || proc.looperState.load() == 3)) showStatus();   // enregistrement : compteur en direct
 
-    // pastille : fondu croise (~120 ms a l'apparition, ~300 ms au retour de la barre de presets)
+    // pastille : la ligne d'etat remplace le nom du preset tout de suite, puis le nom revient d'un coup
+    // (jamais les deux textes en meme temps : pas de scintillement)
     const float target = nowMs < statusUntil ? 1.0f : 0.0f;
-    statusAlpha += (target - statusAlpha) * (target > statusAlpha ? 0.45f : 0.25f);
-    if (statusAlpha < 0.005f) statusAlpha = 0.0f;
-    if (statusAlpha > 0.995f) statusAlpha = 1.0f;
+    statusAlpha = target;
     statusText = statusAlpha > 0.0f || target > 0.0f ? buildStatus() : statusText;
     presetText = presetLine();
     if (std::abs (statusAlpha - drawnStatusAlpha) > 0.003f || (statusAlpha > 0.0f && statusText != drawnStatusText) || presetText != drawnPreset)
@@ -671,12 +670,12 @@ static void drawAt (Graphics& g, const Image& img, Rectangle<float> r, float opa
 static Rectangle<float> sq (Point<float> c, float s) { return { c.x - s * 0.5f, c.y - s * 0.5f, s, s }; }
 
 // Pastille unique (regle NINE HANDS | DSP) : barre de presets au repos ; des qu'un reglage bouge, la ligne d'etat
-// prend sa place en fondu croise (meme pastille, meme police Poppins Medium 23), puis s'efface ~2,5 s apres.
+// prend sa place aussitot (meme pastille, meme police Poppins Medium 23), puis le nom revient ~2,5 s apres.
 void PedalView::drawPill (Graphics& g)
 {
     const auto r = layout::statusRect;
     const float rad = r.getHeight() * 0.5f;
-    const float a = statusAlpha, pa = 1.0f - a;
+    const float a = statusAlpha >= 0.5f ? 1.0f : 0.0f, pa = 1.0f - a;   // un seul texte a la fois
     g.setColour (kPanel.withAlpha (0.92f));
     g.fillRoundedRectangle (r, rad);
     g.setColour (kIce.withAlpha (hoverZone != 0 && pa > 0.5f ? 0.65f : 0.45f));

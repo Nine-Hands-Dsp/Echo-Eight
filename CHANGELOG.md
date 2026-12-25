@@ -1,5 +1,17 @@
 # EightEcho - historique des modifications
 
+## 2.3.0 (25 déc. 2026)
+- Son des répétitions retravaillé dans tous les modes :
+  - E.LEVEL à 3 h donne maintenant le même niveau que le son direct dans tous les modes (ANALOG, TAPE, WARM, +RV et SHIM sortaient jusqu'à 2 dB plus bas).
+  - TAPE : les répétitions ne s'emballent plus. Elles décroissent selon FEEDBACK comme dans les autres modes, et l'auto-oscillation n'arrive qu'au maximum, à un niveau maîtrisé (avant, elle saturait la sortie).
+  - ANALOG : première répétition plus ouverte et plus « douce », puis chaque répétition s'assombrit progressivement.
+  - STANDARD, MOD, WARP et +RV : répétitions plus claires, qui gardent leurs aigus plus longtemps.
+  - REVERSE : chaque répétition rejoue la phrase à l'envers (avant, la 2e répétition repartait à l'endroit).
+  - +RV : reverb plus naturelle, sans résonance métallique dans la queue.
+  - SHIM : raccords plus doux sur l'octave aiguë.
+- E.LEVEL, FEEDBACK et la pédale d'expression varient sans « zip » (automation, MIDI, expression).
+- Barre de presets : la ligne d'état remplace le nom du preset tout de suite, puis le nom revient, sans fondu croisé ni scintillement.
+
 ## 2.2.3 (20 déc. 2026)
 - Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.
 
