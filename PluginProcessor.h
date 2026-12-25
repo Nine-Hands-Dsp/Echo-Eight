@@ -64,7 +64,7 @@ public:
 
     // Echelle de la fenetre (memorisee avec le projet)
     std::atomic<float> glowLevel { 1.0f };  // intensite des halos (menu Glow : 25 / 50 / 75 / 100 %)
-    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, le temps de la session
     std::atomic<bool>  midiFsLatching { false };
     std::atomic<int>   pendingProgram { -1 };   // Program Change recu (thread audio), applique par le timer   // footswitch MIDI : true = latching (chaque 127 / 0 = un appui), false = tenu tant que CC >= 64
 
