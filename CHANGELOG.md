@@ -1,5 +1,8 @@
 # EightEcho - historique des modifications
 
+## 2.5.1 (25 déc. 2026)
+- Le coin de la fenêtre l'agrandit de nouveau dans REAPER (il pouvait seulement la réduire).
+
 ## 2.5.0 (25 déc. 2026)
 - La fenêtre s'ouvre tout de suite à la bonne taille : la taille par défaut choisie, jamais une autre avant.
 - Une taille changée dans une fenêtre (menu Plugin Size ou coin tiré à la souris) est gardée, à la taille exacte, et enregistrée avec le projet.

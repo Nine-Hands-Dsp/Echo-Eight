@@ -822,7 +822,6 @@ EightEchoEditor::EightEchoEditor (EightEchoProcessor& p) : AudioProcessorEditor 
     constrainer.setMinimumSize (defW, defaultH);
     constrainer.setMaximumSize (roundToInt ((float) maxH * layout::frameW / layout::frameH), maxH);
     constrainer.setFixedAspectRatio ((double) layout::frameW / (double) layout::frameH);
-    constrainer.setMinimumOnscreenAmounts (0x10000, 0x10000, 0x10000, 0x10000);
     setConstrainer (&constrainer);
     hostLock.setLimits (defW, defaultH, roundToInt ((float) maxH * layout::frameW / layout::frameH), maxH);
     setOpaque (true);                      // anti-gel : l'hote ne redessine jamais ce qui est derriere la fenetre
