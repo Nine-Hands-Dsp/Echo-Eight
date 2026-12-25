@@ -3,6 +3,7 @@
 #include <atomic>
 #include <array>
 #include "DelayEngine.h"
+#include "NineHandsPresets.h"
 
 // =============================================================================
 //  Eight Echo (NINE HANDS | DSP) - processeur
@@ -62,10 +63,9 @@ public:
 
     // Echelle de la fenetre (memorisee avec le projet)
     std::atomic<float> glowLevel { 1.0f };  // intensite des halos (menu Glow : 25 / 50 / 75 / 100 %)
-    std::atomic<int>   uiSizeIdx { -1 };    // v2.1 : taille choisie au menu pour ce projet (0..2), -1 = taille par defaut choisie
+    std::atomic<int>   uiSizeIdx { -1 };    // taille choisie au menu de cette instance (0..2), -1 = taille par defaut choisie
     std::atomic<bool>  midiFsLatching { false };
     std::atomic<int>   pendingProgram { -1 };   // Program Change recu (thread audio), applique par le timer   // footswitch MIDI : true = latching (chaque 127 / 0 = un appui), false = tenu tant que CC >= 64
-    std::atomic<float> uiScale { -1.0f };   // -1 = pas de taille propre a cette instance (taille par defaut choisie)
 
     static const juce::StringArray& tapDivisionNames();
 
@@ -77,6 +77,16 @@ public:
     bool slotMatchesCurrent (int i) const;
     juce::String getSlotName (int i) const;                    // nom du preset garde dans la memoire i
     juce::String getCurrentName() const { return currentName; } // nom affiche dans la barre de presets
+
+    // presets du dossier choisi (NineHandsPresets.h), en plus des 7 memoires de la pedale
+    static constexpr int memoryIndex = -3;                      // dernier chargement = une memoire (sinon : 0.. usine, userIndex = dossier)
+    int  currentPreset() const { return presetEdited() ? NineHandsPresets::editedIndex : presets.lastLoaded(); }
+    bool presetEdited() const;                                  // un reglage a bouge depuis le dernier chargement ou enregistrement
+    std::atomic<int> presetCounter { 0 };                       // +1 a chaque chargement : la fenetre affiche le nom tout de suite
+    void writePreset (juce::XmlElement&) const;
+    void readPreset (const juce::XmlElement&);
+    NineHandsPresets::Library presets { JucePlugin_Name, [this] (juce::XmlElement& x) { writePreset (x); }, [this] (const juce::XmlElement& x) { readPreset (x); },
+                                        [this] { currentName = presets.userName(); noteLoaded(); }, [] (NineHandsPresets::Library& l) { l.importSlots (l.appData().getChildFile ("Eight Echo").getChildFile ("UserPresets.xml")); } };
     static const juce::StringArray& slotParamIds();
 
     // ---- MIDI Learn : toutes les commandes de la facade (clic droit sur une commande ou menu MIDI) ----
@@ -97,6 +107,8 @@ private:
     std::array<juce::ValueTree, kNumSlots> slots;
     int currentSlot = 0;
     juce::String currentName { "Bread & Butter" };
+    std::vector<float> loadedValues;                            // reglages au dernier chargement (vide : modifies depuis)
+    void noteLoaded();
     float loopLevel = 0.5f;
     void initSlots();
 

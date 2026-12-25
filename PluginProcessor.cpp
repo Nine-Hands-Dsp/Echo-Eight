@@ -288,6 +288,7 @@ void EightEchoProcessor::loadSlot (int i)
 {
     if (! juce::isPositiveAndBelow (i, kNumSlots)) return;
     currentSlot = i;
+    presets.noteFactory (memoryIndex);
     const auto& t = slots[(size_t) i];
     currentName = getSlotName (i);
     for (auto& id : slotParamIds())
@@ -295,6 +296,7 @@ void EightEchoProcessor::loadSlot (int i)
             if (auto* par = apvts.getParameter (id))
                 par->setValueNotifyingHost (par->convertTo0to1 ((float) (double) t.getProperty (id)));
     tapOverride = false;
+    noteLoaded();
 }
 
 void EightEchoProcessor::saveSlot (int i)
@@ -306,6 +308,35 @@ void EightEchoProcessor::saveSlot (int i)
             t.setProperty (id, par->convertFrom0to1 (par->getValue()), nullptr);
     slots[(size_t) i] = t;
     currentSlot = i;
+    noteLoaded();
+}
+
+static std::vector<float> settingsOf (const juce::AudioProcessorValueTreeState& s, const juce::StringArray& ids)
+{
+    std::vector<float> v;
+    for (auto& id : ids) v.push_back (s.getRawParameterValue (id)->load());
+    return v;
+}
+
+void EightEchoProcessor::noteLoaded() { loadedValues = settingsOf (apvts, slotParamIds()); ++presetCounter; }
+
+bool EightEchoProcessor::presetEdited() const
+{
+    const auto now = settingsOf (apvts, slotParamIds());
+    if (now.size() != loadedValues.size()) return true;
+    for (size_t i = 0; i < now.size(); ++i) if (std::abs (now[i] - loadedValues[i]) > 0.004f) return true;
+    return false;
+}
+
+// presets du dossier : tous les reglages, sauf le footswitch et les commandes momentanees
+static const juce::StringArray presetSkip { "on", "footswitch", "tap", "twist" };
+
+void EightEchoProcessor::writePreset (juce::XmlElement& x) const { NineHandsPresets::writeParameters (*this, x, presetSkip); }
+
+void EightEchoProcessor::readPreset (const juce::XmlElement& x)
+{
+    NineHandsPresets::readParameters (*this, x, presetSkip);
+    tapOverride = false;
 }
 
 juce::String EightEchoProcessor::getSlotName (int i) const
@@ -603,25 +634,27 @@ void EightEchoProcessor::setCurrentProgram (int index)
     currentProgram = index;
     const auto& pr = kPresets[index];
     currentName = pr.name;
+    presets.noteFactory (index);
     auto set = [this] (const char* id, float v) { if (auto* par = apvts.getParameter (id)) par->setValueNotifyingHost (par->convertTo0to1 (v)); };
     set ("mode", (float) pr.mode); set ("elevel", pr.level); set ("feedback", pr.feedback); set ("time", pr.time); set ("stereo", (float) pr.stereo);
     set ("long", pr.longMode ? 1.0f : 0.0f); set ("division", (float) pr.division); set ("drykill", 0.0f); set ("mix", 0.5f);
     tapOverride = false;
+    noteLoaded();
 }
 
 void EightEchoProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("glow", glowLevel.load(), nullptr);
-    if (uiScale.load() > 0.0f) state.setProperty ("uiScale", uiScale.load(), nullptr);   // sinon : taille par defaut choisie
-    else                       state.removeProperty ("uiScale", nullptr);
-    state.setProperty ("uiSize", uiSizeIdx.load(), nullptr);
+    for (auto* old : { "uiSize", "uiScale" }) state.removeProperty (old, nullptr);
     state.setProperty ("midiFsLatching", midiFsLatching.load(), nullptr);
     state.setProperty ("tapMs", tapQuarterMs, nullptr);
     state.setProperty ("tapOn", tapOverride, nullptr);
     state.setProperty ("program", currentProgram, nullptr);
     state.setProperty ("slot", currentSlot, nullptr);
     state.setProperty ("presetName", currentName, nullptr);
+    state.setProperty ("presetEdited", presetEdited(), nullptr);
+    presets.store (state);
     for (int i = 0; i < kNumLearn; ++i)
         state.setProperty (juce::String ("midiCC_") + learnable (i).id, ccNum[i].load(), nullptr);
     state.setProperty ("midiMap", 2, nullptr);          // 2 = assignations faites uniquement par MIDI Learn
@@ -638,16 +671,6 @@ void EightEchoProcessor::setStateInformation (const void* data, int sizeInBytes)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto vt = juce::ValueTree::fromXml (*xml);
-            uiScale = (float) (double) vt.getProperty ("uiScale", -1.0);
-            {
-                // v2.1 : taille du menu ; projet plus ancien : sa taille si c'est une des trois tailles du menu
-                int idx = -1;
-                const int hs[3] = { 493, 719, 958 };
-                const int h = juce::roundToInt (uiScale.load() * 493.0f);
-                for (int i = 0; i < 3; ++i) if (uiScale.load() > 0.0f && std::abs (h - hs[i]) <= 2) idx = i;
-                uiSizeIdx = juce::jlimit (-1, 2, (int) vt.getProperty ("uiSize", idx));
-                uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
-            }
             midiFsLatching = (bool) vt.getProperty ("midiFsLatching", false);
             glowLevel = juce::jlimit (0.25f, 1.0f, (float) (double) vt.getProperty ("glow", 1.0));   // absente : taille par defaut choisie
             tapQuarterMs = (float) (double) vt.getProperty ("tapMs", 0.0);
@@ -671,6 +694,12 @@ void EightEchoProcessor::setStateInformation (const void* data, int sizeInBytes)
             // les commandes momentanees ne doivent jamais rester enfoncees apres un rechargement
             for (auto* id : { "footswitch", "tap", "twist" })
                 if (auto* par = apvts.getParameter (id)) par->setValueNotifyingHost (0.0f);
+            // projet d'avant les dossiers de presets : un nom de preset d'usine, sinon la memoire en cours
+            int base = memoryIndex;
+            for (int k = 0; k < kNumPresets; ++k) if (currentName == kPresets[k].name) base = k;
+            presets.restore (vt, base);
+            noteLoaded();
+            if ((bool) vt.getProperty ("presetEdited", false)) loadedValues.clear();
         }
 }
 

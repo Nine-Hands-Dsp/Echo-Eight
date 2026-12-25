@@ -1,5 +1,15 @@
 # EightEcho - historique des modifications
 
+## 2.4.0 (25 déc. 2026)
+- Presets dans un dossier : Load User Preset, Save User Preset et Preset Folder (clic sur la barre de presets ou clic droit) enregistrent et chargent autant de presets que voulu dans le dossier choisi, sous-dossiers compris. Un dossier par pédale, ou un seul pour toutes les pédales.
+- Les anciens presets User 1 à 9 sont repris automatiquement dans ce dossier.
+- Barre de presets : les flèches ◀ ▶ restent toujours affichées, même pendant un réglage. Elles parcourent les 26 presets d'usine puis les presets du dossier.
+- Les 7 mémoires de la pédale restent dans le menu : Load Memory et Save Current Settings To Memory.
+- Le menu des presets s'ouvre centré sur la barre.
+- L'écran des presets n'est plus jamais vide : le nom du preset reste affiché, suivi de « * » dès qu'un réglage a changé.
+- Taille par défaut de la fenêtre : elle est gardée dans tous les cas (projet rouvert, chaîne ou preset rappelé), et les fenêtres déjà ouvertes la suivent.
+- Menus communs avec une majuscule à chaque mot.
+
 ## 2.3.0 (25 déc. 2026)
 - Son des répétitions retravaillé dans tous les modes :
   - E.LEVEL à 3 h donne maintenant le même niveau que le son direct dans tous les modes (ANALOG, TAPE, WARM, +RV et SHIM sortaient jusqu'à 2 dB plus bas).

@@ -1,7 +1,5 @@
 #include "PluginEditor.h"
-#include "NineHandsUserPresets.h"
 #include "BinaryData.h"
-#include "WigaWindowSize.h"
 
 using namespace juce;
 
@@ -85,6 +83,8 @@ PedalView::PedalView (EightEchoProcessor& p) : proc (p)
     syncAtt->sendInitialUpdate();
     for (int i = 0; i < kNumWatch; ++i) lastVals[(size_t) i] = proc.apvts.getRawParameterValue (kWatch[i])->load();
     lastLooper = proc.looperState.load();
+    lastPresetCounter = proc.presetCounter.load();
+    presetText = presetLine();
     startTimerHz (30);
 }
 
@@ -338,13 +338,11 @@ void PedalView::mouseDown (const MouseEvent& e)
 
     if (int z = presetZoneAt (p); z != 0)
     {
-        statusUntil = 0.0; learnedUntil = 0.0;            // la ligne d'etat ne bloque pas : la barre de presets revient
+        statusUntil = 0.0; learnedUntil = 0.0;            // la ligne d'etat ne bloque pas les clics
         if (z == 2) { if (onPresetMenu) onPresetMenu(); }
         else
         {
-            const int n = proc.getNumPrograms();
-            const int cur = proc.getCurrentProgram();
-            proc.setCurrentProgram (((cur + (z == 1 ? -1 : 1)) % n + n) % n);
+            if (onStepPreset) onStepPreset (z == 1 ? -1 : 1);
         }
         return;
     }
@@ -423,7 +421,16 @@ void PedalView::saveToSlot (int i)
     proc.saveSlot (i);
     flashSlot = i; flashStart = anim;
     showStatus (1500.0);
+    lastPresetCounter = proc.presetCounter.load();
     repaint();
+}
+
+// message bref a la place du nom du preset
+void PedalView::say (const String& t)
+{
+    learnedText = t;
+    learnedUntil = statusUntil = Time::getMillisecondCounterHiRes() + 1800.0;
+    lastPresetCounter = proc.presetCounter.load();
 }
 
 void PedalView::mouseDoubleClick (const MouseEvent& e)
@@ -460,7 +467,7 @@ void PedalView::askRepaint (Rectangle<float> r)
 String PedalView::presetLine() const
 {
     const int slot = proc.getCurrentSlot();
-    return String (slot + 1) + fr (" \xc2\xb7 ") + proc.getCurrentName() + (proc.slotMatchesCurrent (slot) ? "" : " *");
+    return String (slot + 1) + fr (" \xc2\xb7 ") + proc.getCurrentName() + (proc.presetEdited() ? " *" : "");
 }
 
 String PedalView::buildStatus() const
@@ -560,6 +567,7 @@ void PedalView::timerCallback()
             else { ++nhChanged; nhLast = i; }
         }
     }
+    if (const int pc = proc.presetCounter.load(); pc != lastPresetCounter) { lastPresetCounter = pc; nhLast = -1; statusUntil = learnedUntil = 0.0; }       // preset charge : son nom tout de suite
     if (nhLast >= 0 && nhChanged <= 2) { lastChanged = nhLast; showStatus(); }
     if (const int ls = proc.looperState.load(); ls != lastLooper)
     {
@@ -569,11 +577,9 @@ void PedalView::timerCallback()
     if (pressed != NONE || dragKnob >= 0) showStatus();
     if (lastChanged == 9 && (proc.looperState.load() == 1 || proc.looperState.load() == 3)) showStatus();   // enregistrement : compteur en direct
 
-    // pastille : la ligne d'etat remplace le nom du preset tout de suite, puis le nom revient d'un coup
-    // (jamais les deux textes en meme temps : pas de scintillement)
-    const float target = nowMs < statusUntil ? 1.0f : 0.0f;
-    statusAlpha = target;
-    statusText = statusAlpha > 0.0f || target > 0.0f ? buildStatus() : statusText;
+    const auto st = nowMs < statusUntil ? buildStatus() : String();
+    if (st.isNotEmpty()) statusText = st;
+    statusAlpha = st.isNotEmpty() ? 1.0f : 0.0f;       // la ligne d'etat remplace le nom du preset (sans fondu, jamais d'ecran vide) ; les fleches restent
     presetText = presetLine();
     if (std::abs (statusAlpha - drawnStatusAlpha) > 0.003f || (statusAlpha > 0.0f && statusText != drawnStatusText) || presetText != drawnPreset)
     {
@@ -669,62 +675,59 @@ static void drawAt (Graphics& g, const Image& img, Rectangle<float> r, float opa
 
 static Rectangle<float> sq (Point<float> c, float s) { return { c.x - s * 0.5f, c.y - s * 0.5f, s, s }; }
 
-// Pastille unique (regle NINE HANDS | DSP) : barre de presets au repos ; des qu'un reglage bouge, la ligne d'etat
-// prend sa place aussitot (meme pastille, meme police Poppins Medium 23), puis le nom revient ~2,5 s apres.
+// Pastille unique (regle NINE HANDS | DSP) : fleches toujours affichees ; entre elles, le nom du preset au repos,
+// la ligne d'etat des qu'un reglage bouge (meme police Poppins Medium 23), jusqu'a ~2,5 s apres.
 void PedalView::drawPill (Graphics& g)
 {
     const auto r = layout::statusRect;
     const float rad = r.getHeight() * 0.5f;
-    const float a = statusAlpha >= 0.5f ? 1.0f : 0.0f, pa = 1.0f - a;   // un seul texte a la fois
     g.setColour (kPanel.withAlpha (0.92f));
     g.fillRoundedRectangle (r, rad);
-    g.setColour (kIce.withAlpha (hoverZone != 0 && pa > 0.5f ? 0.65f : 0.45f));
+    g.setColour (kIce.withAlpha (hoverZone != 0 ? 0.65f : 0.45f));
     g.drawRoundedRectangle (r.reduced (0.75f), rad - 0.75f, 1.5f);
 
     const Font f (FontOptions (popMed).withPointHeight (23.0f));
     const float aw = 34.0f;
-    if (pa > 0.0f)
+    auto arrow = [&] (bool left, bool hot)
     {
-        auto arrow = [&] (bool left, bool hot)
-        {
-            const float cx = left ? r.getX() + aw * 0.5f + 3.0f : r.getRight() - aw * 0.5f - 3.0f, cy = r.getCentreY(), t = 5.5f;
-            Path p;
-            if (left) p.addTriangle (cx + t * 0.8f, cy - t, cx + t * 0.8f, cy + t, cx - t * 0.8f, cy);
-            else      p.addTriangle (cx - t * 0.8f, cy - t, cx - t * 0.8f, cy + t, cx + t * 0.8f, cy);
-            g.setColour (Colours::white.withAlpha ((hot ? 1.0f : 0.6f) * pa));
-            g.fillPath (p);
-        };
-        arrow (true, hoverZone == 1);
-        arrow (false, hoverZone == 3);
-        // numero de memoire (bleu glace) · nom du preset (blanc), reduit au plus a 60 % puis tronque
-        const int slot = proc.getCurrentSlot();
-        const String num (slot + 1), sep (fr ("  \xc2\xb7  ")), name = presetText.fromFirstOccurrenceOf (fr (" \xc2\xb7 "), false, false);
-        const float avail = r.getWidth() - 2.0f * aw;
-        float k = 1.0f;
-        auto width = [&] (float kk)
-        {
-            const Font ff = f.withHeight (f.getHeight() * kk);
-            return GlyphArrangement::getStringWidth (ff, num) + GlyphArrangement::getStringWidth (ff, sep) + GlyphArrangement::getStringWidth (ff, name);
-        };
-        while (k > 0.6f && width (k) > avail) k -= 0.02f;
-        const Font ff = f.withHeight (f.getHeight() * k);
-        const float wn = GlyphArrangement::getStringWidth (ff, num), ws = GlyphArrangement::getStringWidth (ff, sep);
-        const float wt = jmin (GlyphArrangement::getStringWidth (ff, name), avail - wn - ws);
-        float x = r.getCentreX() - (wn + ws + wt) * 0.5f;
-        g.setFont (ff);
-        g.setColour (kIce.withAlpha (pa));
-        g.drawText (num, Rectangle<float> (x, r.getY(), wn + 1.0f, r.getHeight()), Justification::centredLeft, false); x += wn;
-        g.setColour (Colour (0xff96a0aa).withAlpha (pa));
-        g.drawText (sep, Rectangle<float> (x, r.getY(), ws + 1.0f, r.getHeight()), Justification::centredLeft, false); x += ws;
-        g.setColour (kSilk.withAlpha ((hoverZone == 2 ? 1.0f : 0.94f) * pa));
-        g.drawText (name, Rectangle<float> (x, r.getY(), wt + 1.0f, r.getHeight()), Justification::centredLeft, true);
-    }
-    if (a > 0.0f)
+        const float cx = left ? r.getX() + aw * 0.5f + 3.0f : r.getRight() - aw * 0.5f - 3.0f, cy = r.getCentreY(), t = 5.5f;
+        Path p;
+        if (left) p.addTriangle (cx + t * 0.8f, cy - t, cx + t * 0.8f, cy + t, cx - t * 0.8f, cy);
+        else      p.addTriangle (cx - t * 0.8f, cy - t, cx - t * 0.8f, cy + t, cx + t * 0.8f, cy);
+        g.setColour (Colours::white.withAlpha (hot ? 1.0f : 0.6f));
+        g.fillPath (p);
+    };
+    arrow (true, hoverZone == 1);
+    arrow (false, hoverZone == 3);
+    if (statusAlpha > 0.0f)                                    // la ligne d'etat remplace le nom du preset entre les fleches
     {
         g.setFont (f);
-        g.setColour (kSilk.withAlpha (a));
-        g.drawFittedText (statusText, r.reduced (rad, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
+        g.setColour (kSilk);
+        g.drawFittedText (statusText, r.reduced (aw, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
+        return;
     }
+    // numero de memoire (bleu glace) · nom du preset (blanc), reduit au plus a 60 % puis tronque
+    const int slot = proc.getCurrentSlot();
+    const String num (slot + 1), sep (fr ("  \xc2\xb7  ")), name = presetText.fromFirstOccurrenceOf (fr (" \xc2\xb7 "), false, false);
+    const float avail = r.getWidth() - 2.0f * aw;
+    float k = 1.0f;
+    auto width = [&] (float kk)
+    {
+        const Font ff = f.withHeight (f.getHeight() * kk);
+        return GlyphArrangement::getStringWidth (ff, num) + GlyphArrangement::getStringWidth (ff, sep) + GlyphArrangement::getStringWidth (ff, name);
+    };
+    while (k > 0.6f && width (k) > avail) k -= 0.02f;
+    const Font ff = f.withHeight (f.getHeight() * k);
+    const float wn = GlyphArrangement::getStringWidth (ff, num), ws = GlyphArrangement::getStringWidth (ff, sep);
+    const float wt = jmin (GlyphArrangement::getStringWidth (ff, name), avail - wn - ws);
+    float x = r.getCentreX() - (wn + ws + wt) * 0.5f;
+    g.setFont (ff);
+    g.setColour (kIce);
+    g.drawText (num, Rectangle<float> (x, r.getY(), wn + 1.0f, r.getHeight()), Justification::centredLeft, false); x += wn;
+    g.setColour (Colour (0xff96a0aa));
+    g.drawText (sep, Rectangle<float> (x, r.getY(), ws + 1.0f, r.getHeight()), Justification::centredLeft, false); x += ws;
+    g.setColour (kSilk.withAlpha (hoverZone == 2 ? 1.0f : 0.94f));
+    g.drawText (name, Rectangle<float> (x, r.getY(), wt + 1.0f, r.getHeight()), Justification::centredLeft, true);
 }
 
 void PedalView::paint (Graphics& g)
@@ -805,6 +808,11 @@ EightEchoEditor::EightEchoEditor (EightEchoProcessor& p) : AudioProcessorEditor 
     addAndMakeVisible (pedal);
     pedal.onBackgroundRightClick = [this] (const MouseEvent& e) { showMenu (pedal.learnIndexAt (e.position)); };
     pedal.onPresetMenu = [this] { showPresetMenu(); };
+    pedal.onStepPreset = [this] (int d)                       // presets d'usine, puis ceux du dossier
+    {
+        const int base = proc.presets.lastLoaded();
+        userPresets.step (d, base >= 0 ? base : proc.getCurrentProgram(), proc.getNumPrograms(), [this] (int i) { proc.setCurrentProgram (i); });
+    };
     pedal.onTimerTick = [this] { tick(); };
     pedal.onRepaintStuck = [this] { lastPeer = nullptr; useSoftwareRenderer(); repaint(); };
 
@@ -879,6 +887,7 @@ void EightEchoEditor::tick()
     const double now = Time::getMillisecondCounterHiRes();
     if (getPeer() != lastPeer || now - lastRendererCheckMs > 1000.0) { lastRendererCheckMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
+    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setScaledHeight (h); });
     if (now - lastGlowReadMs > 3000.0)       // Glow intensity : commun a toutes les fenetres (jamais dans paint)
     {
         lastGlowReadMs = now;
@@ -925,23 +934,25 @@ void EightEchoEditor::showPresetMenu()
     PopupMenu m;
     m.setLookAndFeel (&menuLnf);
     NineHandsMenu::addHeader (m, menuLnf.f, NineHandsMenu::icoPreset, kMenuAccent, "Presets", pedal.presetLine());
-    m.addSectionHeader ("Factory presets > memory " + String (proc.getCurrentSlot() + 1));
+    m.addSectionHeader ("Factory Presets > Memory " + String (proc.getCurrentSlot() + 1));
     for (int i = 0; i < proc.getNumPrograms(); ++i)
-        m.addItem (100 + i, proc.getProgramName (i), true, proc.getCurrentProgram() == i && proc.getCurrentName() == proc.getProgramName (i));
+        NineHandsMenu::addItem (m, 100 + i, String (i + 1) + ". " + proc.getProgramName (i), NineHandsMenu::icoDot, true, proc.currentPreset() == i);
     m.addSeparator();
     PopupMenu load, save;
     for (int i = 0; i < EightEchoProcessor::kNumSlots; ++i)
     {
-        load.addItem (600 + i, "Memory " + String (i + 1) + "  " + proc.getSlotName (i), true, proc.getCurrentSlot() == i);
-        save.addItem (700 + i, "Memory " + String (i + 1) + "  (overwrite " + proc.getSlotName (i) + ")");
+        NineHandsMenu::addItem (load, 600 + i, "Memory " + String (i + 1) + "  " + proc.getSlotName (i), NineHandsMenu::icoDot, true, proc.getCurrentSlot() == i);
+        save.addItem (700 + i, "Memory " + String (i + 1) + "  (Overwrite " + proc.getSlotName (i) + ")");
     }
-    m.addSubMenu ("Load memory", load);
-    m.addSubMenu ("Save current settings to memory", save);
+    m.addSubMenu ("Load Memory", load);
+    m.addSubMenu ("Save Current Settings To Memory", save);
+    m.addSeparator();
+    userPresets.add (m, proc.currentPreset());
     const auto bar = localAreaToGlobal (layout::statusRect.transformedBy (pedal.getTransform()).toNearestInt());
-    m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (bar),
+    m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, bar),
         [safe = Component::SafePointer<EightEchoEditor> (this)] (int r)
         {
-            if (safe == nullptr || r == 0) return;
+            if (safe == nullptr || r == 0 || safe->userPresets.handle (r)) return;
             auto& pr = safe->proc;
             if (r >= 100 && r < 600) pr.setCurrentProgram (r - 100);
             else if (r >= 600 && r < 600 + EightEchoProcessor::kNumSlots) pr.loadSlot (r - 600);
@@ -954,7 +965,7 @@ PopupMenu EightEchoEditor::buildContextMenu (int learnTarget)
     using namespace NineHandsMenu;
     auto& s = proc.apvts;
     auto val = [&s] (const char* id) { return s.getRawParameterValue (id)->load(); };
-    auto ccText = [this] (int i) { const int n = proc.ccNum[i].load(); return n >= 0 ? "CC " + String (n) : String ("not assigned"); };
+    auto ccText = [this] (int i) { const int n = proc.ccNum[i].load(); return n >= 0 ? "CC " + String (n) : String ("Not Assigned"); };
     auto ctlName = [] (int i) { return String (EightEchoProcessor::learnable (i).name); };
     const int lt = proc.learnTarget.load();
     PopupMenu m;
@@ -966,17 +977,17 @@ PopupMenu EightEchoEditor::buildContextMenu (int learnTarget)
         addHeader (m, menuLnf.f, ico, kMenuAccent, ctlName (learnTarget), "MIDI: " + ccText (learnTarget));
         m.addItem (800 + learnTarget, "MIDI Learn: " + ctlName (learnTarget), true, lt == learnTarget);
         m.addItem (850 + learnTarget, "Clear MIDI: " + ctlName (learnTarget), proc.ccNum[learnTarget].load() >= 0);
-        m.addItem (898, "Cancel MIDI learn", lt >= 0);
+        m.addItem (898, "Cancel MIDI Learn", lt >= 0);
         return m;
     }
 
-    addHeader (m, menuLnf.f, icoPedal, kMenuAccent, "Eight Echo", "Digital delay  v" + String (JucePlugin_VersionString));
-    // presets : usine (chargees dans la memoire en cours), memoires de la pedale = presets utilisateur
+    addHeader (m, menuLnf.f, icoPedal, kMenuAccent, "Eight Echo", "Digital Delay  v" + String (JucePlugin_VersionString));
+    // presets : usine, puis ceux du dossier choisi
     PopupMenu presets;
     for (int i = 0; i < proc.getNumPrograms(); ++i)
-        NineHandsMenu::addItem (presets, 100 + i, String (i + 1) + ". " + proc.getProgramName (i), icoDot, true, proc.getCurrentProgram() == i && proc.getCurrentName() == proc.getProgramName (i));
-    m.addSubMenu ("Factory presets", presets);
-    NineHandsUserPresets::addMenus (m, JucePlugin_Name, 500, 550, -1);      // presets utilisateur User 1-9 (fichier commun)
+        NineHandsMenu::addItem (presets, 100 + i, String (i + 1) + ". " + proc.getProgramName (i), icoDot, true, proc.currentPreset() == i);
+    m.addSubMenu ("Factory Presets", presets);
+    userPresets.add (m, proc.currentPreset());
     m.addSeparator();
 
     PopupMenu settings, div;
@@ -984,19 +995,19 @@ PopupMenu EightEchoEditor::buildContextMenu (int learnTarget)
     const int divOrder[] = { 0, 1, 2, 5, 4, 3, 6 };                       // valeurs du parametre « division » dans l'ordre du menu
     const char* divNames[] = { "1/1", "1/2", "1/4", "1/4 triplet", "1/8 dotted", "1/8", "1/8 triplet" };
     for (int k = 0; k < 7; ++k) div.addItem (300 + divOrder[k], divNames[k], true, (int) val ("division") == divOrder[k]);
-    settings.addSubMenu ("Tap division", div);
-    settings.addItem (602, "Sync delay to host tempo", true, val ("sync") > 0.5f);
+    settings.addSubMenu ("Tap Division", div);
+    settings.addItem (602, "Sync Delay To Host Tempo", true, val ("sync") > 0.5f);
     settings.addSeparator();
-    settings.addSectionHeader ("Stereo mode");
+    settings.addSectionHeader ("Stereo Mode");
     const char* st[] = { "Independent (default)", "Wide stereo", "Panning (ping-pong)" };
     for (int i = 0; i < 3; ++i) settings.addItem (200 + i, st[i], true, (int) val ("stereo") == i);
     settings.addSeparator();
-    settings.addSectionHeader ("Expression parameter");
+    settings.addSectionHeader ("Expression Parameter");
     settings.addItem (401, "E.level", true, val ("expLevel") > 0.5f);
     settings.addItem (402, "Feedback", true, val ("expFeedback") > 0.5f);
     settings.addItem (403, "Time", true, val ("expTime") > 0.5f);
     settings.addSeparator();
-    settings.addItem (601, "Carryover (trails when bypassed)", true, val ("carryover") > 0.5f);
+    settings.addItem (601, "Carryover (Trails When Bypassed)", true, val ("carryover") > 0.5f);
     m.addSubMenu ("Settings", settings);
     m.addSeparator();
 
@@ -1009,8 +1020,8 @@ PopupMenu EightEchoEditor::buildContextMenu (int learnTarget)
                                 i == 8 ? icoSwitch : icoMidi, true, lt == i);
     }
     midi.addSeparator();
-    midi.addItem (898, "Cancel MIDI learn", lt >= 0);
-    midi.addItem (897, "Clear all MIDI assignments");
+    midi.addItem (898, "Cancel MIDI Learn", lt >= 0);
+    midi.addItem (897, "Clear All MIDI Assignments");
     midi.addSeparator();
     NineHandsWindow::addMidiFootswitchMode (midi, proc.midiFsLatching.load());
     m.addSubMenu ("MIDI", midi);
@@ -1018,8 +1029,8 @@ PopupMenu EightEchoEditor::buildContextMenu (int learnTarget)
 
     const char* names[numSizes] = { "60 %", "75 %", "100 %" };
     const int heights[numSizes] = { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    m.addSubMenu ("Plugin size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
-    m.addSubMenu ("Glow intensity", NineHandsWindow::glowMenu (roundToInt (proc.glowLevel.load() * 100.0f)));
+    m.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
+    m.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (roundToInt (proc.glowLevel.load() * 100.0f)));
     return m;
 }
 
@@ -1029,7 +1040,7 @@ void EightEchoEditor::showMenu (int learnTarget)
     m.showMenuAsync (PopupMenu::Options().withMousePosition(),       // menu clic droit : toujours la ou l'on clique
         [safe = Component::SafePointer<EightEchoEditor> (this)] (int r)
     {
-        if (safe == nullptr || r == 0) return;
+        if (safe == nullptr || r == 0 || safe->userPresets.handle (r)) return;
         auto& ed = *safe;
         auto& pr = ed.proc;
         auto set = [&pr] (const char* id, float v)
@@ -1040,15 +1051,13 @@ void EightEchoEditor::showMenu (int learnTarget)
         int inst = pr.uiSizeIdx.load();
         const int sz = NineHandsWindow::handleSize (r, JucePlugin_Name, numSizes, inst);
         if (sz >= 0) { pr.uiSizeIdx = inst; ed.setScaledHeight (sizeHeight (sz)); return; }
-        if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name)) { pr.glowLevel.store ((float) pc / 100.0f); ed.pedal.repaint(); return; }
+        if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name)) { pr.glowLevel.store ((float) pc / 100.0f); ed.pedal.repaint(); ed.pedal.say ("GLOW  " + String (pc) + " %"); return; }
         if (r >= 100 && r < 200) pr.setCurrentProgram (r - 100);
         else if (r >= 200 && r < 300) set ("stereo", (float) (r - 200));
         else if (r >= 300 && r < 400) set ("division", (float) (r - 300));
         else if (r == 401) toggle ("expLevel");
         else if (r == 402) toggle ("expFeedback");
         else if (r == 403) toggle ("expTime");
-        else if (r > 500 && r < 510) NineHandsUserPresets::load (pr, JucePlugin_Name, r - 500);
-        else if (r > 550 && r < 560) NineHandsUserPresets::save (pr, JucePlugin_Name, r - 550, { "on", "footswitch", "tap" });
         else if (r == 601) toggle ("carryover");
         else if (r == 602) toggle ("sync");
         else if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) pr.midiFsLatching = r == NineHandsWindow::idLatch;

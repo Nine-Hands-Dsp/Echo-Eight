@@ -36,9 +36,11 @@ public:
     bool cachesValid() const { return bgCache.isValid(); }
     void showStatus (double ms = 2500.0);
     juce::String presetLine() const;
+    void say (const juce::String&);                 // message bref a la place du nom du preset
 
     std::function<void (const juce::MouseEvent&)> onBackgroundRightClick;
     std::function<void()> onPresetMenu;
+    std::function<void (int)> onStepPreset;
     std::function<void()> onTimerTick;      // appele a chaque tic du timer de l'interface (anti-gel Windows)
     std::function<void()> onRepaintStuck;   // chien de garde (anti-gel v2) : un redessin demande n'est pas arrive
 
@@ -78,7 +80,7 @@ private:
     double statusUntil = 0.0;
     float statusAlpha = 0.0f, drawnStatusAlpha = -1.0f;
     std::array<float, 9> lastVals {};
-    int lastChanged = -1, lastLooper = -1;
+    int lastChanged = -1, lastLooper = -1, lastPresetCounter = 0;
     juce::String learnedText; double learnedUntil = 0.0;
 
     // dernier etat reellement dessine : on ne redessine une zone que si elle a change
@@ -152,6 +154,8 @@ private:
     StrictMinConstrainer constrainer;
     NineHandsMenu::MenuLnf menuLnf;
     NineHandsWindow::HostLock hostLock;    // fenetre du DAW : jamais sous 60 %, jamais au-dela de 150 %
+    NineHandsWindow::SizeKeeper sizeKeeper;
+    NineHandsPresets::Menus userPresets { proc.presets, *this, [this] (const juce::String& s) { pedal.say (s); } };
     double lastGlowReadMs = 0.0;
     juce::Typeface::Ptr popReg, popMed, popBold;
     void useSoftwareRenderer();
@@ -168,7 +172,6 @@ private:          // learnTarget >= 0 : clic droit sur une commande
     int resizeSettle = 0;
     void* lastPeer = nullptr;
     double lastScaleCheckMs = 0.0, lastRendererCheckMs = 0.0;
-    bool sizeFromProject = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EightEchoEditor)
 };
